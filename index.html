@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>민감정보 일관 가명화 &amp; 응답 복원기</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./engine.js"></script>
+  <script defer src="./samples.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-main">
+        <div>
+          <p class="eyebrow">브라우저 메모리 전용 텍스트 가명화 도구</p>
+          <h1>민감정보 일관 가명화 &amp; 응답 복원기</h1>
+        </div>
+        <div class="header-actions">
+          <span class="offline-pill" title="외부 서버 통신 및 영속 저장소 미사용">로컬 메모리 처리 · 저장 안 함</span>
+          <button type="button" id="reset-all-btn" class="btn btn-danger">전체 초기화</button>
+        </div>
+      </div>
+
+      <ol class="workflow-bar" aria-label="사용 흐름">
+        <li><span class="step-num">1</span> 원문 붙여넣기 · 파일 열기</li>
+        <li><span class="step-num">2</span> 가명화 실행</li>
+        <li><span class="step-num">3</span> 결과 복사 후 외부 전달</li>
+        <li><span class="step-num">4</span> 외부 응답 붙여넣기</li>
+        <li><span class="step-num">5</span> 원본 복원</li>
+      </ol>
+
+      <div class="notice-strip" role="note">
+        <p>
+          <strong>처리 방식 안내:</strong> 이 앱은 입력 내용을 외부 서버로 전송하지 않고 브라우저 메모리에서 처리합니다.
+          새로고침하거나 ‘전체 초기화’를 누르면 입력, 금지어 사전, 원문↔토큰 매핑이 모두 삭제됩니다.
+        </p>
+        <p class="notice-caution">
+          <strong>직접 검토 필요:</strong> 자동 패턴 탐지가 모든 개인정보(문맥 속 인명·상호명 등)를 찾아내지는 못하므로, 복사 전에 가명화 결과를 직접 검토해 주세요.
+        </p>
+      </div>
+    </header>
+
+    <main class="workspace-stack">
+      <!-- 영역 1: 원문 입력 · 가명화 결과 -->
+      <section class="panel-section" aria-labelledby="section-mask-title">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">영역 1</span>
+            <h2 id="section-mask-title">원문 입력 · 가명화 결과</h2>
+          </div>
+          <div class="sample-bar" aria-label="합성 데이터 샘플">
+            <button type="button" id="sample-csv-btn" class="btn btn-secondary btn-sm">샘플 1: 고객 문의 CSV</button>
+            <button type="button" id="sample-log-btn" class="btn btn-secondary btn-sm">샘플 2: 서버 장애 로그</button>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <!-- 원문 입력 칼럼 -->
+          <div class="sub-card">
+            <div class="card-top">
+              <label for="source-input" class="card-title">원문 텍스트 입력</label>
+              <div class="inline-actions">
+                <label for="file-input" class="btn btn-secondary btn-sm file-label">
+                  .txt / .csv 불러오기
+                </label>
+                <input type="file" id="file-input" accept=".txt,.csv,text/plain,text/csv" class="visually-hidden">
+                <button type="button" id="clear-input-btn" class="btn btn-ghost btn-sm">입력 지우기</button>
+              </div>
+            </div>
+
+            <div id="drop-zone" class="drop-zone">
+              <textarea
+                id="source-input"
+                rows="12"
+                spellcheck="false"
+                placeholder="로그, 고객 문의 CSV, 이메일 본문을 여기에 붙여넣거나 .txt / .csv 파일을 끌어다 놓으세요."
+              ></textarea>
+              <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+                .txt 또는 .csv 파일을 여기에 놓아 읽어오기
+              </div>
+            </div>
+
+            <div class="card-footer">
+              <div class="selection-helper">
+                <button type="button" id="add-selection-btn" class="btn btn-secondary btn-sm" disabled>
+                  선택 텍스트 금지어로 추가
+                </button>
+                <span id="selection-preview" class="muted-text">원문에서 단어를 드래그해 바로 추가할 수 있습니다.</span>
+              </div>
+              <button type="button" id="run-mask-btn" class="btn btn-primary">가명화 실행</button>
+            </div>
+            <p id="file-status" class="status-line" aria-live="polite"></p>
+          </div>
+
+          <!-- 가명화 결과 칼럼 -->
+          <div class="sub-card">
+            <div class="card-top">
+              <span class="card-title">가명화 결과</span>
+              <div class="inline-actions">
+                <span id="stale-badge" class="stale-badge hidden">원문 변경됨 · 다시 실행 필요</span>
+                <button type="button" id="copy-masked-btn" class="btn btn-secondary btn-sm" disabled>
+                  가명화 결과 복사
+                </button>
+              </div>
+            </div>
+
+            <div class="stats-bar" id="detection-stats" aria-live="polite">
+              <span class="stat-total">탐지 0건</span>
+            </div>
+
+            <div
+              id="masked-output"
+              class="code-surface"
+              role="region"
+              aria-label="가명화된 텍스트 결과"
+              tabindex="0"
+            ><span class="placeholder-text">‘가명화 실행’ 또는 샘플 버튼을 누르면 치환 결과가 여기에 표시됩니다.</span></div>
+
+            <p id="mask-status" class="status-line" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 영역 2: 사용자 지정 금지어 -->
+      <section class="panel-section" aria-labelledby="section-custom-title">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">영역 2</span>
+            <h2 id="section-custom-title">사용자 지정 금지어</h2>
+          </div>
+          <p class="section-desc">
+            정규식으로 잡기 어려운 사람 이름·회사명·프로젝트명을 직접 등록하세요. 특수문자가 있어도 정규식이 아닌 일반 문자열 그대로 안전하게 일치시킵니다.
+          </p>
+        </div>
+
+        <div class="custom-grid">
+          <div class="sub-card">
+            <form id="custom-term-form" class="custom-form">
+              <label for="custom-term-input" class="visually-hidden">금지어 단어 입력</label>
+              <input
+                type="text"
+                id="custom-term-input"
+                placeholder="예: 김하늘, 한빛클라우드, (주)서연테크, C++"
+                autocomplete="off"
+              >
+              <button type="submit" class="btn btn-secondary">금지어 추가</button>
+            </form>
+            <p id="custom-term-status" class="status-line" aria-live="polite"></p>
+
+            <div class="chips-wrap">
+              <div class="chips-header">
+                <span class="card-title-sm">등록된 금지어 (<span id="custom-term-count">0</span>)</span>
+              </div>
+              <ul id="custom-term-list" class="chip-list" aria-label="등록된 금지어 목록"></ul>
+              <p id="custom-empty-hint" class="muted-text">아직 등록된 금지어가 없습니다.</p>
+            </div>
+          </div>
+
+          <div class="sub-card">
+            <div class="card-top">
+              <span class="card-title">현재 세션 토큰 매핑 (<span id="mapping-count">0</span>건)</span>
+              <span class="muted-text">브라우저 메모리에만 임시 유지</span>
+            </div>
+            <div id="mapping-list-wrap" class="mapping-table-wrap">
+              <p id="mapping-empty-hint" class="muted-text">가명화를 실행하면 원문↔토큰 매핑이 표시됩니다.</p>
+              <table id="mapping-table" class="mapping-table hidden">
+                <thead>
+                  <tr>
+                    <th scope="col">토큰</th>
+                    <th scope="col">유형</th>
+                    <th scope="col">원본 값</th>
+                  </tr>
+                </thead>
+                <tbody id="mapping-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 영역 3: 외부 응답 입력 · 복원 결과 -->
+      <section class="panel-section" aria-labelledby="section-restore-title">
+        <div class="section-heading">
+          <div>
+            <span class="section-tag">영역 3</span>
+            <h2 id="section-restore-title">외부 응답 입력 · 복원 결과</h2>
+          </div>
+          <div class="sample-bar">
+            <button type="button" id="load-mock-ai-btn" class="btn btn-secondary btn-sm">
+              가상 AI 답변 불러오기 (오프라인)
+            </button>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <!-- 외부 답변 입력 칼럼 -->
+          <div class="sub-card">
+            <div class="card-top">
+              <label for="response-input" class="card-title">외부 AI 등에서 받은 답변</label>
+              <button type="button" id="clear-response-btn" class="btn btn-ghost btn-sm">답변 지우기</button>
+            </div>
+
+            <textarea
+              id="response-input"
+              rows="10"
+              spellcheck="false"
+              placeholder="외부 AI에게 받은 답변(예: [EMAIL_1], [KEY_1] 포함)을 붙여넣거나 ‘가상 AI 답변 불러오기’를 누르세요."
+            ></textarea>
+
+            <div class="card-footer">
+              <span class="muted-text">오프라인 시연 버튼은 네트워크 호출 없이 현재 토큰 기준 예시 답변을 채웁니다.</span>
+              <button type="button" id="run-restore-btn" class="btn btn-primary">원본 복원</button>
+            </div>
+          </div>
+
+          <!-- 복원 결과 칼럼 -->
+          <div class="sub-card">
+            <div class="card-top">
+              <span class="card-title">복원된 결과</span>
+              <button type="button" id="copy-restored-btn" class="btn btn-secondary btn-sm" disabled>
+                복원 결과 복사
+              </button>
+            </div>
+
+            <div id="unmapped-alert" class="alert-banner hidden" role="alert"></div>
+
+            <div
+              id="restored-output"
+              class="code-surface"
+              role="region"
+              aria-label="복원된 텍스트 결과"
+              tabindex="0"
+            ><span class="placeholder-text">‘원본 복원’을 누르면 토큰이 원래 값으로 치환된 결과가 표시됩니다.</span></div>
+
+            <p id="restore-status" class="status-line" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
